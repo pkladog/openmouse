@@ -275,6 +275,7 @@ const en = {
   "dev.modelCard": "Mouse model",
   "dev.modelLabel": "Model",
   "dev.modelAuto": "Default (reported by device)",
+  "dev.sharkModelNote": "Choose X3 only if it matches your mouse. This changes how settings are written until you disconnect.",
   "dev.modelNote": "This USB ID is shared by multiple OEM mice. Pick your model to set the name and artwork when available.",
   "dev.readOnly": "Device is set to read-only. It needs more testing before settings can be changed.",
   "dev.receiverOnly": "The receiver cannot detect the mouse.",

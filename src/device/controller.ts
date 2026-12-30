@@ -496,6 +496,9 @@ let lastDiagnosticError: string | null = null;
 let reconnectInFlight = false;
 let activationInProgress = false;
 let activationQueue: Promise<void> = Promise.resolve();
+// A WebHID record may identify several different mice. Never remember
+// a protocol override across disconnects or apply it as a cosmetic rename.
+let selectedSharkModel: string | null = null;
 let x11ConnectionReadStarted = false;
 let x11SettingsRead: Promise<boolean> | null = null;
 let sidebarHidden = false;
@@ -771,7 +774,8 @@ function buildSnapshot(): ControlSnapshot {
   const rawStatus = previewStatus?.ui?.family === "steelseries-rival650" && clientHasMethod("updateVerifiedButtonsMapping")
     ? rival650ButtonStatus(previewStatus)
     : previewStatus;
-  const selectedDeviceModel = loadSelectedDeviceModel(rawStatus?.ui?.family, activeDeviceRecordKey());
+  const selectedDeviceModel = rawStatus?.ui?.sharedModelFamily === "attackshark-1d57"
+    ? selectedSharkModel : loadSelectedDeviceModel(rawStatus?.ui?.family, activeDeviceRecordKey());
   const effectiveDeviceStatus = applySharedModelOverride(deviceStatus, selectedDeviceModel);
   const status = applySharedModelOverride(rawStatus, selectedDeviceModel);
   const devices = status
@@ -2775,6 +2779,7 @@ export function applyGameProfileSnapshot(snapshot: GameProfileSnapshot): void {
   }
   if (s.debounceMs != null) applyPulsarValue("debounce", s.debounceMs);
   if (s.sleepTimeout != null) applyPulsarValue("sleep", s.sleepTimeout);
+  if (s.deepSleepMinutes != null) applyDeepSleep(s.deepSleepMinutes);
   if (s.trackingTrajectory) applyTrackingTrajectory(s.trackingTrajectory);
   if (s.lowBatteryWarning != null) applyLowPowerThreshold(s.lowBatteryWarning);
   const pulsarPro = isA(pulsarClient(), CM()?.PulsarProHidClient);
@@ -3694,7 +3699,7 @@ async function flashStagedChanges(canWrite?: () => boolean): Promise<FlashResult
   settingInProgress = true;
   pendingBusy = true;
   const workspace = !gameProfileWriting && workspaceDevice(latestDeviceStatus);
-  const targets = workspace ? batches.flat() : [];
+  const targets = batches.flat();
   const wanted = workspace && latestDeviceStatus ? withPendingChanges(latestDeviceStatus) : null;
   const sector = wanted ? editedProfileEntry()?.sector : undefined;
   const previous = wanted ? latestDeviceStatus ?? undefined : undefined;
@@ -3749,7 +3754,7 @@ async function flashStagedChanges(canWrite?: () => boolean): Promise<FlashResult
         break;
       }
       // Do not start even the unrelated first write of an obsolete batch.
-      if (wanted && targetChanged(targets, latestDeviceStatus)) throw new Error(st("ws.profileChanged"));
+      if (targetChanged(targets, latestDeviceStatus)) throw new Error(st("ws.profileChanged"));
       if (wanted && (!latestDeviceStatus || workspaceFeedback?.stale
         || !verifiedDeviceSettings(latestDeviceStatus))) throw new Error(st("ws.stale"));
       if (workspace === "superstrike" && latestDeviceStatus?.deviceMode !== "Host"
@@ -3784,7 +3789,8 @@ async function flashStagedChanges(canWrite?: () => boolean): Promise<FlashResult
   }
   if (written || !skipped) await flashPause(FLASH_SETTLE_MS);
   const client = !skipped && isGameProfileOwner(owner) ? activeSettingsClient() : null;
-  const status = client ? await statusAfterWrite(client).catch(() => null) : null;
+  const freshX3 = workspaceDevice(latestDeviceStatus) === "attack-shark-x3" && !!client && hasX3Readback(client);
+  const status = client ? await (freshX3 ? client.readX3Configuration() : statusAfterWrite(client)).catch(() => null) : null;
   if (isGameProfileOwner(owner)) {
     if (status) applyStatus(status);
     if (appliedClick) {
@@ -3850,13 +3856,19 @@ async function flashStagedChanges(canWrite?: () => boolean): Promise<FlashResult
       } else if (verifiedClick || (change === slxClick && slxClick.verify && !isPendingChange(key))) {
         outcome = "confirmed";
       } else {
-        outcome = checkWrite(change, wanted, status);
+        outcome = checkWrite(change, wanted, status, freshX3);
+        if (workspace === "attack-shark-x3" && outcome === "different") {
+          // Keep rejected edits available for an explicit retry.
+          stagePendingChange(change);
+          manualFlashBatch = true;
+        }
       }
       if (outcome === "different" && !failure) {
         failure = st("ws.different");
         written = Math.max(0, written - 1);
       }
-      if (!isAnyPreview && wanted.brand === "Finalmouse" && !readback(wanted)
+      if (!isAnyPreview && workspace === "attack-shark-x3" && !freshX3) uncertain.add(key);
+      else if (!isAnyPreview && wanted.brand === "Finalmouse" && !readback(wanted)
         && !(change === slxClick && slxClick.verify && status?.finalmouseClickIntentL != null && status.finalmouseClickIntentR != null)
         && outcome !== "confirmed") uncertain.add(key);
       else uncertain.delete(key);
@@ -5182,6 +5194,7 @@ function clearActiveClients(): void {
   }
   gameProfileOwner = null;
   active = null;
+  selectedSharkModel = null;
   x11ConnectionReadStarted = false;
   x11SettingsRead = null;
 }
@@ -8410,7 +8423,7 @@ export function toggleSleep(enabled: boolean): void {
 }
 
 export function applyDeepSleep(minutes: number): void {
-  if (latestDeviceStatus?.deepSleepMinutes == null) return;
+  if (latestDeviceStatus?.deepSleepMinutes == null || !Number.isInteger(minutes) || minutes < 1 || minutes > 60) return;
   const label = `${st("x11.deepSleep")} ${sleepLabel(minutes * 60, interfacePreferences.locale)}`;
   stageChange({
     key: "deep-sleep",
@@ -8465,13 +8478,27 @@ function maybeLoadX11ConnectionSettings(): void {
   }
 }
 
+export function chooseSharkModel(model: string | null): Promise<boolean> {
+  const client = activeSettingsClient();
+  if (latestDeviceStatus?.ui?.sharedModelFamily !== "attackshark-1d57"
+    || !client || !("setSharedModel" in client) || x11SettingsRead
+    || (model !== null && (model !== "Attack Shark X3" || !latestDeviceStatus.name.startsWith("Attack Shark mouse (")))
+    || ("x3ConfigurationAvailable" in latestDeviceStatus.ui && !latestDeviceStatus.ui.x3ConfigurationAvailable)) return Promise.resolve(false);
+  return readSharkSettings(model);
+}
+
 export function loadX11Settings(): Promise<boolean> {
+  return readSharkSettings();
+}
+
+function readSharkSettings(model?: string | null): Promise<boolean> {
   if (x11SettingsRead) return x11SettingsRead;
   const client = activeSettingsClient();
-  if (!client || !("readX11Configuration" in client) || !latestDeviceStatus?.ui?.x11ConfigurationAvailable
+  if (!client || !("readX11Configuration" in client) || (model === undefined && !latestDeviceStatus?.ui?.x11ConfigurationAvailable)
     || settingInProgress || activationInProgress || hasPendingChanges() || gameProfileDraft) return Promise.resolve(false);
   const device = activeDevice;
-  const label = st("x11.loadSettings");
+  const label = st(model !== undefined ? "dev.modelCard" : latestDeviceStatus?.name === "Attack Shark X11"
+    ? "x11.loadSettings" : "localApps.refresh");
   const stillActive = (): boolean => x11SettingsRead === result && activeSettingsClient() === client && activeDevice === device;
   const show = async (status: MouseStatus): Promise<boolean> => {
     const options = await client.getDpiOptions();
@@ -8492,7 +8519,15 @@ export function loadX11Settings(): Promise<boolean> {
     settingInProgress = true;
     setReadStatus(label);
     try {
-      const status = await client.readX11Configuration();
+      if (model !== undefined) {
+        if (!("setSharedModel" in client) || client.getSharedModelFamily() !== "attackshark-1d57") return false;
+        if (model !== null && !latestDeviceStatus?.name.startsWith("Attack Shark mouse (")) return false;
+        client.setSharedModel(model);
+        selectedSharkModel = model;
+        x11ConnectionReadStarted = false;
+        workspaceFeedback = undefined;
+      }
+      const status = model === undefined ? await client.readX11Configuration() : await client.readStatus();
       return stillActive() && await show(status);
     } catch (error) {
       if (stillActive()) {
@@ -8521,7 +8556,10 @@ export function loadX11Settings(): Promise<boolean> {
     }
   };
   const result = Promise.resolve().then(request).finally(() => {
-    if (x11SettingsRead === result) x11SettingsRead = null;
+    if (x11SettingsRead === result) {
+      x11SettingsRead = null;
+      if (model === null) maybeLoadX11ConnectionSettings();
+    }
   });
   x11SettingsRead = result;
   return result;
@@ -10206,7 +10244,8 @@ export function applyX11Macro(
   playback: number,
   repeats: number,
 ): void {
-  if (!latestDeviceStatus?.ui?.x11MacroBindings || !activeDevice || gameProfileDraft) return;
+  if (!latestDeviceStatus?.ui?.x11MacroBindings || (!activeDevice && !isAnyPreview) || gameProfileDraft
+    || latestDeviceStatus.fixedButtons?.includes(button)) return;
   const device = activeDevice;
   const steps = events.map((event) => ({ ...event }));
   const label = `${displayText(interfacePreferences.locale, button)} → ${name}`;
@@ -10224,7 +10263,8 @@ export function applyX11Macro(
 }
 
 export function applyX11Shortcut(button: string, modifiers: number, usage: number, shortcut: string): void {
-  if (!latestDeviceStatus?.ui?.x11MacroBindings || !activeDevice || gameProfileDraft) return;
+  if (!latestDeviceStatus?.ui?.x11MacroBindings || (!activeDevice && !isAnyPreview) || gameProfileDraft
+    || latestDeviceStatus.fixedButtons?.includes(button)) return;
   const device = activeDevice;
   const label = `${button}: ${shortcut}`;
   stageChange({
@@ -10595,7 +10635,11 @@ function startAutomaticRefresh(): void {
   }, interval);
 }
 
-async function refreshStatus(): Promise<MouseStatus | null> {
+function hasX3Readback(client: SupportedClient): client is SupportedClient & { readX3Configuration(): Promise<MouseStatus> } {
+  return "readX3Configuration" in client && typeof client.readX3Configuration === "function";
+}
+
+async function refreshStatus(manual = false): Promise<MouseStatus | null> {
   const client = activeSettingsClient();
   if (!client || refreshInProgress || settingInProgress || activationInProgress) return null;
   if ("pollIntervalMs" in client && Number((client as { pollIntervalMs: number }).pollIntervalMs) <= 0) return null;
@@ -10604,7 +10648,10 @@ async function refreshStatus(): Promise<MouseStatus | null> {
   let result: MouseStatus | null = null;
   try {
     const dm = dmClient();
-    const status = dm && client === dm ? await dm.readStatus(true) : await client.readStatus();
+    const status = manual && workspaceDevice(latestDeviceStatus) === "attack-shark-x3"
+      && hasX3Readback(client) && latestDeviceStatus?.ui?.settingsReady !== false
+      ? await client.readX3Configuration()
+      : dm && client === dm ? await dm.readStatus(true) : await client.readStatus();
     const currentClient = activeSettingsClient();
     if (client !== currentClient || client.device !== activeDevice) return null;
     const key = JSON.stringify(status);
@@ -10612,10 +10659,13 @@ async function refreshStatus(): Promise<MouseStatus | null> {
       if ((isA(client, CM()?.MchoseHidClient)
           && (status.name !== latestDeviceStatus?.name
             || status.supportsSeparateDpiAxes !== latestDeviceStatus?.supportsSeparateDpiAxes))
+        || (status.ui?.family === "attackshark" && status.name !== latestDeviceStatus?.name)
         || status.ui?.family !== latestDeviceStatus?.ui?.family
         || status.ui?.settingsReady !== latestDeviceStatus?.ui?.settingsReady) {
+        const options = await client.getDpiOptions();
+        if (client !== activeSettingsClient() || client.device !== activeDevice) return null;
         capabilities = readCapabilities(status);
-        dpiOptions = await client.getDpiOptions();
+        dpiOptions = options;
       }
       applyStatus(status, key);
     }
@@ -10636,7 +10686,7 @@ async function refreshStatus(): Promise<MouseStatus | null> {
 
 /** Re-reads the active device on demand, used by the firmware card's Check button. */
 export async function refreshDeviceStatus(): Promise<MouseStatus | null> {
-  return refreshStatus();
+  return refreshStatus(true);
 }
 
 async function loadPreviewEntries(): Promise<void> {
@@ -11151,6 +11201,10 @@ async function showFixturePreview(name: Exclude<PreviewMode, KeyboardPreviewMode
   sidebarDevices = [previewShelfEntry(0, fixture.status.name, true)];
   dpiOptions = fixture.dpiOptions ?? [100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 32000];
   if (name === "g703") showG703PreviewProfiles();
+  if (name === "attack-shark-x3") {
+    const { x3PreviewClient } = await import("./preview/attack-shark-x3");
+    active = x3PreviewClient() as unknown as SupportedClient;
+  }
   if (name === "steelseries-gen2") active = steelseriesStagePreviewClient(fixture.status);
   if (name === "angry-miao-infinity-100") {
     active = angryMiaoPreviewClient(fixture.status);

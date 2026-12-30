@@ -127,3 +127,24 @@ test("the DPI choices follow the model the loaded settings identify", async () =
   assert.equal(await control.loadX11Settings(), true);
   assert.deepEqual([...control.testDpiOptions()], [400, 18000]);
 });
+
+test("choosing X3 re-reads the driver and its DPI range, and Auto restores the shared receiver", async () => {
+  const control = controllerHarness();
+  let selection: string | null = null;
+  const client = {
+    device: {},
+    getSharedModelFamily: () => "attackshark-1d57",
+    setSharedModel: (name: string | null) => { selection = name; },
+    getDpiOptions: () => selection ? [50, 26000] : [],
+    readStatus: async () => ({ name: selection ?? "Attack Shark mouse (wired)", ui: { sharedModelFamily: "attackshark-1d57" } }),
+    readX11Configuration: async () => { throw new Error("Should read the selected model"); },
+  };
+  await control.activateClient(client);
+  assert.equal(await control.chooseSharkModel("Attack Shark X6"), false);
+  assert.equal(await control.chooseSharkModel("Attack Shark X3"), true);
+  assert.equal(control.testStatus().name, "Attack Shark X3");
+  assert.deepEqual([...control.testDpiOptions()], [50, 26000]);
+  assert.equal(await control.chooseSharkModel(null), true);
+  assert.equal(control.testStatus().name, "Attack Shark mouse (wired)");
+  assert.deepEqual([...control.testDpiOptions()], []);
+});

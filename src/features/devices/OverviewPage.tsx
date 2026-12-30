@@ -100,6 +100,7 @@ import { BatteryHistoryPanel, CurrentSetupPanel, DeviceHero } from "./DeviceHero
 import { DevicesHome } from "./DevicesHome";
 import { m484Can } from "./cards/m484-access";
 import { availableKeyboardWorkspaceTabs, availableWorkspaceTab, availableWorkspaceTabs, receiverPanel } from "./workspace-tabs";
+import { SharkModel } from "./SharkModel";
 import { workspaceDevice } from "../../device/workspace-feedback";
 import type { MouseSnapshot } from "./workspace/controls";
 
@@ -398,6 +399,7 @@ function OverviewContent({ snapshot }: {
       <M2NexProfileOverview snapshot={snapshot} />
       <CurrentSetupPanel snapshot={snapshot} />
       <SharedModelCard snapshot={snapshot} />
+      <SharkModel snapshot={snapshot} />
       <div className={`om-overview-grid${status.batteryPercent === null ? " is-single" : ""}`}>
         <BatteryHistoryPanel snapshot={snapshot} />
         <section id="firmware-update-settings" className="device-data" aria-label={displayText(__uiLocale, "Firmware update")}>

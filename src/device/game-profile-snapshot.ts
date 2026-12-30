@@ -41,6 +41,7 @@ export const GAME_PROFILE_FIELDS = [
   "longRangeMode",
   "debounceMs",
   "sleepTimeout",
+  "deepSleepMinutes",
   "lowBatteryWarning",
   "angleTuning",
   "lunafury",
@@ -162,6 +163,8 @@ export function sanitizeSnapshot(raw: unknown): GameProfileSnapshot {
     if (field === "lunafury") {
       const settings = sanitizeLunaFurySettings(value);
       if (Object.keys(settings).length) clean.lunafury = settings;
+    } else if (field === "deepSleepMinutes") {
+      if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 60) clean[field] = value;
     } else if (isGameProfileField(field) && value !== undefined) clean[field] = value;
   }
   return clean as GameProfileSnapshot;

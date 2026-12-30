@@ -2247,6 +2247,7 @@ export const de: Record<I18nKey, string> = {
   "dev.modelCard": "Mausmodell",
   "dev.modelLabel": "Modell",
   "dev.modelAuto": "Standard (vom Gerät gemeldet)",
+  "dev.sharkModelNote": "Wähle X3 nur für dieses Modell. Die Auswahl ändert bis zum Trennen der Verbindung, wie Einstellungen geschrieben werden.",
   "dev.modelNote": "Diese USB-ID wird von mehreren OEM-Mäusen geteilt. Wähle dein Modell für Name und Abbildung, sofern verfügbar.",
   "dev.readOnly": "Das Gerät ist schreibgeschützt eingestellt. Es braucht weitere Tests, bevor Einstellungen geändert werden können.",
   "dev.receiverOnly": "Der Empfänger kann die Maus nicht erkennen.",
