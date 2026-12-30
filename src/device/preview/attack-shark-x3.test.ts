@@ -16,5 +16,6 @@ test("X3 preview edits and activation are independent and local to the preview",
   assert.equal(result.dpi, result.dpiStages?.[2]);
   assert.equal(result.buttonMappings?.Back, "Ctrl+X");
   assert.equal(result.defaultButtonMappings?.Back, "Backward");
+  await client.close();
   assert.deepEqual(await x3PreviewClient().readStatus(), x3Fixture.status);
 });

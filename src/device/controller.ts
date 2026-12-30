@@ -2153,7 +2153,9 @@ function stageChange(change: PendingChange, { force = false } = {}): void {
       emit();
       return;
     }
-    setReadStatus(st(latestDeviceStatus?.ui?.receiverOnly ? "ctl.stagedFlashReceiver" : "ctl.stagedFlash", { label: change.label }));
+    const message = isAnyPreview ? "ctl.previewLabel"
+      : latestDeviceStatus?.ui?.receiverOnly ? "ctl.stagedFlashReceiver" : "ctl.stagedFlash";
+    setReadStatus(st(message, { label: change.label }));
   });
 }
 

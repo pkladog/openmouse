@@ -34,7 +34,8 @@ export function x3PreviewClient() {
   const select = async (index: number) => { state.activeDpiStage = index; state.dpi = stages[index]; };
   const read = async () => structuredClone(state);
   return {
-    device: {} as HIDDevice, pollIntervalMs: 0, readStatus: read, readX3Configuration: read,
+    device: {} as HIDDevice, pollIntervalMs: 0, close: async () => undefined,
+    readStatus: read, readX3Configuration: read,
     getDebounceOptions: () => Array.from({ length: 25 }, (_, i) => (i + 1) * 2),
     getSleepOptions: () => Array.from({ length: 60 }, (_, i) => (i + 1) * 30),
     setDpiStageCount: async (count: number) => {

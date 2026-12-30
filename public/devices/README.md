@@ -467,3 +467,7 @@ its outline is traced from Huawei's top-down product image
 shading, seams, wheel, DPI indicator and side light strips are drawn by hand, with no
 logo. Transparent 700×700 canvas. **Needs a maintainer upload** through an Artwork
 Request; until then the mapping falls back to a missing image.
+
+`attackshark-x3.svg` is an original top-down schematic for the base X3.
+It appears when the hosted artwork is unavailable. The X3 Pro and other
+models that share the receiver do not use this schematic.
